@@ -30,9 +30,11 @@ struct LFLookAndFeel : public LookAndFeel_V4
     void drawRotarySlider (Graphics& g, int x, int y, int w, int h, float pos,
                            float startAngle, float endAngle, Slider&) override
     {
-        auto bounds = Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (7.0f);
+        auto area = Rectangle<float> ((float) x, (float) y, (float) w, (float) h);
+        float diameter = jmin (area.getWidth(), area.getHeight()) - 14.0f;
+        auto bounds = Rectangle<float> (diameter, diameter).withCentre (area.getCentre());
         auto centre = bounds.getCentre();
-        float radius = jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
+        float radius = diameter * 0.5f;
         // marcacoes
         g.setColour (Colour (0xff9a9aa3));
         for (int i = 0; i <= 10; ++i)
@@ -50,8 +52,9 @@ struct LFLookAndFeel : public LookAndFeel_V4
         g.drawEllipse (bounds, 1.6f);
         float angle = startAngle + pos * (endAngle - startAngle);
         auto tip = centre.getPointOnCircumference (radius - 2.0f, angle);
+        auto base = centre.getPointOnCircumference (radius * 0.45f, angle);
         g.setColour (lime);
-        g.drawLine (centre.x, centre.y, tip.x, tip.y, 2.6f);
+        g.drawLine (base.x, base.y, tip.x, tip.y, 2.6f);
         g.fillEllipse (centre.x - 2.0f, centre.y - 2.0f, 4.0f, 4.0f);
     }
     void drawLinearSlider (Graphics& g, int x, int y, int w, int h, float pos,
@@ -63,9 +66,14 @@ struct LFLookAndFeel : public LookAndFeel_V4
         float fillTop = track.getBottom() - pos * track.getHeight();
         g.setColour (limeDim);
         g.fillRoundedRectangle (track.withTop (fillTop), 3.0f);
-        auto handle = Rectangle<float> ((float) x + 2.0f, fillTop - 5.0f, (float) w - 4.0f, 10.0f);
-        g.setColour (Colour (0xff4a4a54));
+        float hw = jmin ((float) w - 2.0f, 30.0f);
+        auto handle = Rectangle<float> ((float) x + (w - hw) * 0.5f, fillTop - 7.0f, hw, 14.0f);
+        ColourGradient hg (Colour (0xff6a6a76), handle.getX(), handle.getY(),
+                           Colour (0xff2e2e36), handle.getX(), handle.getBottom(), false);
+        g.setGradientFill (hg);
         g.fillRoundedRectangle (handle, 2.0f);
+        g.setColour (Colour (0xff101014));
+        g.drawRoundedRectangle (handle, 2.0f, 1.0f);
         g.setColour (lime);
         g.fillRect (handle.withHeight (2.0f));
         g.setColour (Colour (0xff0c0c0f));
@@ -242,16 +250,16 @@ struct FilterTypeDisplay : public Component, private Timer
 struct CycleSelector : public Component
 {
     LowForgeProcessor& proc; String paramId;
-    StringArray options; bool big = false;
-    CycleSelector (LowForgeProcessor& p, const String& id, StringArray opts, bool isBig = false)
-        : proc (p), paramId (id), options (std::move (opts)), big (isBig)
+    StringArray options; bool big = false; int offset = 0;
+    CycleSelector (LowForgeProcessor& p, const String& id, StringArray opts, bool isBig = false, int valueOffset = 0)
+        : proc (p), paramId (id), options (std::move (opts)), big (isBig), offset (valueOffset)
     { setMouseCursor (MouseCursor::PointingHandCursor); }
     void mouseDown (const MouseEvent& e) override
     {
         int d = e.mods.isRightButtonDown() ? -1 : 1;
         int n = options.size();
-        int v = ((int) proc.param (paramId) + d + n) % n;
-        proc.setParam (paramId, (float) v);
+        int v = ((int) proc.param (paramId) - offset + d + n) % n;
+        proc.setParam (paramId, (float) (v + offset));
         repaint();
     }
     void paint (Graphics& g) override
@@ -263,7 +271,7 @@ struct CycleSelector : public Component
         g.drawRoundedRectangle (b, 3.0f, 1.0f);
         g.setColour (lime);
         g.setFont (Font (FontOptions (big ? 20.0f : 12.5f, Font::bold)));
-        int v = jlimit (0, options.size() - 1, (int) proc.param (paramId));
+        int v = jlimit (0, options.size() - 1, (int) proc.param (paramId) - offset);
         g.drawText (options[v], b.reduced (4.0f, 0.0f),
                     big ? Justification::centred : Justification::centredLeft, true);
     }
@@ -523,7 +531,7 @@ struct FunilChain : public Component
                 g.fillEllipse (n.bounds);
                 g.setColour (insertAt == n.index ? Colours::white : lime);
                 g.drawEllipse (n.bounds, 1.2f);
-                g.setFont (Font (FontOptions (15.0f, Font::bold)));
+                g.setFont (Font (FontOptions (16.0f, Font::bold)));
                 g.drawText ("+", n.bounds, Justification::centred);
                 g.setColour (lime);
                 g.setFont (Font (FontOptions (14.0f, Font::bold)));
@@ -667,9 +675,9 @@ struct LowForgeEditor::Impl : public Component
             setupLabel (ui.waveLabel, "WAVE", 11.0f);
             setupLabel (ui.voicesText, "VOICES", 10.0f);
             setupLabel (ui.retrigText, "RETRIG", 10.0f);
-            ui.pitch = std::make_unique<CycleSelector> (proc, oscId (0, o, "Pitch"), pitchOpts);
-            ui.note = std::make_unique<CycleSelector> (proc, oscId (0, o, "Note"), pitchOpts);
-            ui.voices = std::make_unique<CycleSelector> (proc, oscId (0, o, "Voices"), voiceOpts);
+            ui.pitch = std::make_unique<CycleSelector> (proc, oscId (0, o, "Pitch"), pitchOpts, false, -12);
+            ui.note = std::make_unique<CycleSelector> (proc, oscId (0, o, "Note"), pitchOpts, false, -12);
+            ui.voices = std::make_unique<CycleSelector> (proc, oscId (0, o, "Voices"), voiceOpts, false, 1);
             addAndMakeVisible (*ui.pitch); addAndMakeVisible (*ui.note); addAndMakeVisible (*ui.voices);
             for (auto* n : knobNames)
             {
@@ -746,27 +754,8 @@ struct LowForgeEditor::Impl : public Component
         addAndMakeVisible (keyboard);
         setupLabel (bendLabel, "BEND\nRANGE +/-\n12", 10.0f);
 
-        // overlay de idioma (primeiro acesso)
-        addChildComponent (languageOverlay);
-        langTitle.setText ("Select language / Selecione o idioma / Seleccione el idioma", dontSendNotification);
-        langTitle.setFont (Font (FontOptions (17.0f, Font::bold)));
-        langTitle.setColour (Label::textColourId, Colours::white);
-        langTitle.setJustificationType (Justification::centred);
-        languageOverlay.addAndMakeVisible (langTitle);
-        const char* langs[3] = { "English", "Portugues", "Espanol" };
-        for (int i = 0; i < 3; ++i)
-        {
-            langBtns[i].setButtonText (langs[i]);
-            languageOverlay.addAndMakeVisible (langBtns[i]);
-            langBtns[i].onClick = [this, i]
-            {
-                proc.setParam ("cfgLanguage", (float) i);
-                proc.languageChosen = true;
-                proc.saveSettings();
-                languageOverlay.setVisible (false);
-            };
-        }
-        languageOverlay.setVisible (! proc.languageChosen);
+        // Opens 100% in English; language can be changed in CONFIG.
+        languageOverlay.setVisible (false);
 
         selectPart (0);
         showPage ("distort");
@@ -928,17 +917,17 @@ struct LowForgeEditor::Impl : public Component
         for (auto& fx : fxItems)
         {
             bool on = proc.param (fx->onParam) > 0.5f;
-            fx->btn.setButtonText (String (on ? "● " : "○ ") + fx->label);
+            { String t = String (on ? "[x] " : "[ ] ") + fx->label; if (fx->btn.getButtonText() != t) fx->btn.setButtonText (t); }
         }
-        presetLabel.setText (String (proc.currentSlot + 1).paddedLeft ('0', 3) + ": " + proc.presetName,
-                             dontSendNotification);
+        { String t = String (proc.currentSlot + 1).paddedLeft ('0', 3) + ": " + proc.presetName;
+          if (presetLabel.getText() != t) presetLabel.setText (t, dontSendNotification); }
         for (int i = 0; i < 4; ++i)
         {
             bool sel = proc.currentBank == i;
             bankBtns[i].setColour (TextButton::buttonColourId, sel ? lime : Colour (0xff2c2c33));
             bankBtns[i].setColour (TextButton::textColourOffId, sel ? Colour (0xff141a10) : panelText);
         }
-        bendLabel.setText ("BEND\nRANGE +/-\n" + String ((int) proc.param ("cfgBendRange")), dontSendNotification);
+        { String t = "BEND\nRANGE +/-\n" + String ((int) proc.param ("cfgBendRange")); if (bendLabel.getText() != t) bendLabel.setText (t, dontSendNotification); }
     }
 
     template <typename SetupLabel>
@@ -977,7 +966,7 @@ struct LowForgeEditor::Impl : public Component
         {
             auto item = std::make_unique<FxItem>();
             item->id = d.id; item->label = d.label; item->onParam = d.on;
-            item->btn.setButtonText (String ("○ ") + d.label);
+            item->btn.setButtonText (String ("[ ] ") + d.label);
             addAndMakeVisible (item->btn);
             String id = d.id;
             item->btn.onClick = [this, id] { showPage (id); };
@@ -1184,7 +1173,7 @@ struct LowForgeEditor::Impl : public Component
     {
         auto& pd = makePage ("config", "CONFIG");
         pageLabel (pd, "Language");
-        pageCombo (pd, { "English", "Portugues", "Espanol" }, "cfgLanguage");
+        pageCombo (pd, { "English", "Portuguese", "Spanish" }, "cfgLanguage");
         auto& learn = pageButton (pd, "Midi Learn");
         learn.setClickingTogglesState (true);
         learn.onClick = [this, &learn]
@@ -1203,7 +1192,7 @@ struct LowForgeEditor::Impl : public Component
         pageCombo (pd, { "Off", "2x", "4x" }, "cfgOversampling");
         pageLabel (pd, "UI Size");
         pageCombo (pd, { "100%", "125%", "150%", "200%" }, "cfgUiSize");
-        pageLabel (pd, "First launch asks the language, then saves it for next uses.");
+        pageLabel (pd, "English is the default. Your choice is saved for next uses.");
     }
 
     template <typename SetupLabel>
@@ -1399,7 +1388,9 @@ struct LowForgeEditor::Impl : public Component
         }
         // teclado
         bendLabel.setBounds (keysRect.getX() + 2, keysRect.getY() + 12, 52, 48);
-        keyboard.setBounds (keysRect.withTrimmedLeft (56).withTrimmedRight (8).reduced (0, 4));
+        auto kb = keysRect.withTrimmedLeft (56).withTrimmedRight (8).reduced (0, 4);
+        keyboard.setBounds (kb);
+        keyboard.setKeyWidth ((float) kb.getWidth() / 36.0f); // 36 teclas brancas (36..96) = largura toda
         // overlay idioma
         languageOverlay.setBounds (getLocalBounds());
         langTitle.setBounds (getWidth() / 2 - 350, getHeight() / 2 - 90, 700, 30);
@@ -1551,13 +1542,13 @@ struct LowForgeEditor::Impl : public Component
     void drawSection (Graphics& g, Rectangle<int> r)
     {
         auto rf = r.toFloat();
-        ColourGradient grad (Colour (0xff3d3d46), rf.getX(), rf.getY(),
-                             Colour (0xff1d1d23), rf.getX(), rf.getBottom(), false);
+        ColourGradient grad (Colour (0xff4a4a56), rf.getX(), rf.getY(),
+                             Colour (0xff23232b), rf.getX(), rf.getBottom(), false);
         g.setGradientFill (grad);
         g.fillRoundedRectangle (rf, 7.0f);
         g.setColour (Colour (0xff101014));
         g.drawRoundedRectangle (rf, 7.0f, 1.0f);
-        g.setColour (Colour (0x14ffffff));
+        g.setColour (Colour (0x1cffffff));
         for (float x = rf.getX() + 3; x < rf.getRight() - 2; x += 3.0f)
             g.drawVerticalLine ((int) x, rf.getY() + 2, rf.getBottom() - 2);
         // parafusos
@@ -1574,7 +1565,9 @@ struct LowForgeEditor::Impl : public Component
     void paint (Graphics& g) override
     {
         // fundo grafite + laterais de madeira
-        g.fillAll (Colour (0xff26262c));
+        ColourGradient bg (Colour (0xff34343e), 0, 0, Colour (0xff1a1a20), 0, (float) getHeight(), false);
+        g.setGradientFill (bg);
+        g.fillAll();
         for (int side = 0; side < 2; ++side)
         {
             float x = side == 0 ? 0.0f : getWidth() - 21.0f;
@@ -1622,7 +1615,7 @@ struct LowForgeEditor::Impl : public Component
                 g.drawImage (nameImg, logoRect.getX() + 14, logoRect.getY() + 16, w, h,
                              0, 0, nameImg.getWidth(), nameImg.getHeight());
                 int sloganY = logoRect.getY() + 22 + h;
-                g.setFont (Font (FontOptions (15.0f, Font::bold)));
+                g.setFont (Font (FontOptions (16.0f, Font::bold)));
                 auto slogan = "Make your sound. ";
                 int sw = (int) TextLayout::getStringWidth (g.getCurrentFont(), slogan);
                 int bw = (int) TextLayout::getStringWidth (g.getCurrentFont(), "Better.");
@@ -1636,11 +1629,6 @@ struct LowForgeEditor::Impl : public Component
         // fundo do teclado
         g.setColour (Colour (0xff0c0c0f));
         g.fillRoundedRectangle (keysRect.toFloat(), 8.0f);
-        if (languageOverlay.isVisible())
-        {
-            g.setColour (Colours::black.withAlpha (0.82f));
-            g.fillRect (getLocalBounds());
-        }
     }
 };
 
@@ -1653,7 +1641,7 @@ LowForgeEditor::LowForgeEditor (LowForgeProcessor& p)
     setResizeLimits (760, 430, 2280, 1288);
     float scale = 1.0f + (float) (int) proc.param ("cfgUiSize") * 0.25f;
     setSize ((int) (1140 * scale), (int) (644 * scale));
-    startTimerHz (24);
+    startTimerHz (12);
 }
 
 LowForgeEditor::~LowForgeEditor() { stopTimer(); }
@@ -1670,8 +1658,8 @@ void LowForgeEditor::paint (Graphics& g) { g.fillAll (Colour (0xff1e1e24)); }
 void LowForgeEditor::timerCallback()
 {
     impl->meters.repaint();
-    impl->voicesLabel.setText (String (proc.activeVoices.load()) + " / 64  Voices    PART SELECT",
-                               dontSendNotification);
+    { String t = String (proc.activeVoices.load()) + " / 64  Voices    PART SELECT";
+      if (impl->voicesLabel.getText() != t) impl->voicesLabel.setText (t, dontSendNotification); }
     impl->refreshFxMenu();
 }
 
