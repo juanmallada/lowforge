@@ -1,0 +1,39 @@
+name: Build Windows VST3
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Decode assets
+        shell: pwsh
+        run: |
+          [IO.File]::WriteAllBytes("Assets/lowforge-name.png", [Convert]::FromBase64String((Get-Content Assets/lowforge-name.png.b64 -Raw)))
+          [IO.File]::WriteAllBytes("Assets/mll-mark.png", [Convert]::FromBase64String((Get-Content Assets/mll-mark.png.b64 -Raw)))
+          [IO.File]::WriteAllBytes("Assets/Acre-Black.ttf", [Convert]::FromBase64String((Get-Content Assets/Acre-Black.ttf.b64 -Raw)))
+      - name: Configure
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+      - name: Build Release
+        run: cmake --build build --config Release --parallel
+      - name: Package zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item -Recurse "build/LowForge_artefacts/Release/VST3/LowForge.vst3" package/
+          Compress-Archive -Path package/* -DestinationPath LowForge-Windows-VST3-v1.zip
+      - name: Upload VST3 zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: LowForge-Windows-VST3-v1
+          path: LowForge-Windows-VST3-v1.zip
+      - name: Publish release asset
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete v1 --yes --cleanup-tag 2>$null
+          gh release create v1 LowForge-Windows-VST3-v1.zip --title "LowForge v1" --notes "Windows VST3 build"
