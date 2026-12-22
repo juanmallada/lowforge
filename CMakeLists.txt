@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(LowForge VERSION 1.0.0)
+project(LowForge VERSION 2.0.0)
 
 include(FetchContent)
 FetchContent_Declare(JUCE
@@ -43,3 +43,7 @@ target_link_libraries(LowForge PRIVATE
     juce::juce_dsp
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
+
+if (MSVC)
+    target_compile_options(LowForge PRIVATE /utf-8)
+endif()
