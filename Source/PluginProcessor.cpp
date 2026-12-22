@@ -166,13 +166,13 @@ AudioProcessorValueTreeState::ParameterLayout LowForgeProcessor::createLayout()
     flt ("fxComprMix", "Compressor Mix", 0.0f, 1.0f, 1.0f);
 
     // Config
-    choice ("cfgLanguage", "Language", { "English", "Portugues", "Espanol" }, 0);
+    choice ("cfgLanguage", "Language", { "English", "Portuguese", "Spanish" }, 0);
     boolean ("cfgSync", "Sync", false);
     integer ("cfgBendRange", "Bend Range", 1, 36, 12);
     boolean ("cfgMonoLegato", "Mono Legato", false);
     choice ("cfgLegatoMode", "Legato Mode", { "Normal", "Slide" }, 0);
     flt ("cfgPortamento", "Portamento Time", 0.0f, 1.0f, 0.05f);
-    choice ("cfgOversampling", "Oversampling", { "Off", "2x", "4x" }, 1);
+    choice ("cfgOversampling", "Oversampling", { "Off", "2x", "4x" }, 0);
     choice ("cfgUiSize", "UI Size", { "100%", "125%", "150%", "200%" }, 0);
     integer ("cfgPolyphony", "Polyphony", 1, 16, 16);
 
@@ -245,9 +245,122 @@ float LowForgeProcessor::oscSample (int wave, double phase, double inc)
     }
 }
 
+
+static float envCoef (float t, double sr)
+{ return 1.0f - std::exp (-1.0f / juce::jmax (1.0f, t * (float) sr)); }
+
+void LowForgeProcessor::snapshotParams()
+{
+    for (int part = 0; part < 2; ++part)
+    {
+        String pn = part == 0 ? "A" : "B";
+        for (int osc = 0; osc < 2; ++osc)
+        {
+            int o = part * 2 + osc;
+            bp.oscWave[o]    = (int) param (oscId (part, osc, "Wave"));
+            bp.oscPitch[o]   = (int) param (oscId (part, osc, "Pitch"));
+            bp.oscNote[o]    = (int) param (oscId (part, osc, "Note"));
+            bp.oscFine[o]    = param (oscId (part, osc, "Fine"));
+            bp.oscVolume[o]  = param (oscId (part, osc, "Volume"));
+            bp.oscPhase[o]   = param (oscId (part, osc, "Phase"));
+            bp.oscDetune[o]  = param (oscId (part, osc, "Detune"));
+            bp.oscStereo[o]  = param (oscId (part, osc, "Stereo"));
+            bp.oscPan[o]     = param (oscId (part, osc, "Pan"));
+            bp.oscVoices[o]  = juce::jlimit (1, 8, (int) param (oscId (part, osc, "Voices")));
+            bp.oscRetrig[o]  = param (oscId (part, osc, "Retrig")) > 0.5f;
+            bp.oscSolo[o]    = param (oscId (part, osc, "Solo")) > 0.5f;
+            double semis = bp.oscPitch[o] + bp.oscNote[o] + bp.oscFine[o] / 100.0 + bp.oscDetune[o] / 100.0;
+            bp.oscRatio[o] = std::exp2 (semis / 12.0);
+            for (int u = 0; u < 8; ++u)
+            {
+                double spread = bp.oscVoices[o] > 1 ? (u / (double) (bp.oscVoices[o] - 1) - 0.5) : 0.0;
+                bp.unisonRatio[o][u] = std::exp2 (spread * bp.oscStereo[o] * 0.5 / 12.0 * 2.0);
+            }
+        }
+        bp.ampS[part] = param ("amp" + pn + "S");
+        bp.ampCoefA[part] = envCoef (param ("amp" + pn + "A"), sampleRate);
+        bp.ampCoefD[part] = envCoef (param ("amp" + pn + "D"), sampleRate);
+        bp.ampCoefR[part] = envCoef (param ("amp" + pn + "R"), sampleRate);
+        bp.filterInput[part] = (int) param ("filter" + pn + "Input");
+        bp.filterType[part] = (int) param ("filter" + pn + "Type");
+        bp.filterSlope24[part] = param ("filter" + pn + "Slope") > 0.5f;
+        bp.filterCutoff[part] = param ("filter" + pn + "Cutoff");
+        bp.filterReso[part] = param ("filter" + pn + "Reso");
+    }
+    bp.fcCutoff = param ("fcCutoff"); bp.fcReso = param ("fcReso");
+    bp.fcKeytrack = param ("fcKeytrack"); bp.fcDrive = param ("fcDrive");
+    bp.fcDriveNorm = bp.fcDrive > 0.001f ? 0.7f / std::tanh ((1.0f + bp.fcDrive * 8.0f) * 0.5f) : 1.0f;
+    for (int i = 0; i < 2; ++i)
+    {
+        String n = String (i + 1);
+        bp.modEnvS[i] = param ("modEnv" + n + "S");
+        bp.modEnvAmount[i] = param ("modEnv" + n + "Amount");
+        bp.modCoefA[i] = envCoef (param ("modEnv" + n + "A"), sampleRate);
+        bp.modCoefD[i] = envCoef (param ("modEnv" + n + "D"), sampleRate);
+        bp.modCoefR[i] = envCoef (param ("modEnv" + n + "R"), sampleRate);
+        bp.modEnvDest1[i] = (int) param ("modEnv" + n + "Dest1");
+        bp.modEnvDest2[i] = (int) param ("modEnv" + n + "Dest2");
+        bp.lfoWave[i] = (int) param ("lfo" + n + "Wave");
+        bp.lfoFree[i] = param ("lfo" + n + "Free") > 0.5f;
+        bp.lfoRate[i] = param ("lfo" + n + "Rate");
+        bp.lfoGain[i] = param ("lfo" + n + "Gain");
+        bp.lfoOffset[i] = param ("lfo" + n + "Offset");
+        bp.lfoDest[i] = (int) param ("lfo" + n + "Dest");
+        for (int s = 0; s < 3; ++s)
+            bp.miscRoute[i][s] = (int) param ("misc" + n + "Src" + String (s + 1));
+    }
+    bp.mixA = param ("mixA"); bp.mixB = param ("mixB");
+    bp.mixMain = param ("mixMain"); bp.mixPan = param ("mixPan");
+    bp.noiseOn = param ("noiseOn") > 0.5f; bp.noiseSolo = param ("noiseSolo") > 0.5f;
+    bp.noiseType = (int) param ("noiseType"); bp.noiseVolume = param ("noiseVolume");
+    bp.noisePan = param ("noisePan"); bp.noiseFilterType = (int) param ("noiseFilterType");
+    bp.noiseCutoff = param ("noiseCutoff"); bp.noiseReso = param ("noiseReso");
+    bp.noiseOutput = (int) param ("noiseOutput"); bp.noiseS = param ("noiseS");
+    bp.noiseCoefA = envCoef (param ("noiseA"), sampleRate);
+    bp.noiseCoefD = envCoef (param ("noiseD"), sampleRate);
+    bp.noiseCoefR = envCoef (param ("noiseR"), sampleRate);
+    bp.funilOn = param ("funilOn") > 0.5f;
+    bp.funilFmMode = (int) param ("funilFmMode");
+    bp.funilFmSource = (int) param ("funilFmSource");
+    bp.funilFmTarget = (int) param ("funilFmTarget");
+    bp.funilFmAmount = param ("funilFmAmount");
+    bp.fxArpegOn = param ("fxArpegOn") > 0.5f; bp.fxArpegRate = param ("fxArpegRate");
+    bp.fxArpegGate = param ("fxArpegGate"); bp.fxArpegMode = (int) param ("fxArpegMode");
+    bp.fxDistortOn = param ("fxDistortOn") > 0.5f;
+    bp.fxDistortMode = (int) param ("fxDistortMode"); bp.fxDistortType = (int) param ("fxDistortType");
+    bp.fxDistortAmount = param ("fxDistortAmount"); bp.fxDistortDrive = param ("fxDistortDrive");
+    bp.fxDistortMix = param ("fxDistortMix"); bp.fxDistortLo = param ("fxDistortLo"); bp.fxDistortHi = param ("fxDistortHi");
+    bp.fxPhaserOn = param ("fxPhaserOn") > 0.5f; bp.fxPhaserRate = param ("fxPhaserRate");
+    bp.fxPhaserDepth = param ("fxPhaserDepth"); bp.fxPhaserMix = param ("fxPhaserMix");
+    bp.fxChorusOn = param ("fxChorusOn") > 0.5f; bp.fxChorusRate = param ("fxChorusRate");
+    bp.fxChorusDepth = param ("fxChorusDepth"); bp.fxChorusMix = param ("fxChorusMix");
+    bp.fxEqOn = param ("fxEqOn") > 0.5f; bp.fxEqBands = (int) param ("fxEqBands");
+    for (int b = 0; b < 4; ++b)
+    {
+        String bn = String (b + 1);
+        bp.fxEqFreq[b] = param ("fxEqFreq" + bn);
+        bp.fxEqGain[b] = param ("fxEqGain" + bn);
+        bp.fxEqQ[b] = param ("fxEqQ" + bn);
+    }
+    bp.fxDelayOn = param ("fxDelayOn") > 0.5f; bp.fxDelayTime = param ("fxDelayTime");
+    bp.fxDelayFeedback = param ("fxDelayFeedback"); bp.fxDelayPitch = param ("fxDelayPitch");
+    bp.fxDelayMix = param ("fxDelayMix"); bp.fxDelayPingPong = param ("fxDelayPingPong") > 0.5f;
+    bp.delayPitchRatio = std::exp2 (bp.fxDelayPitch / 12.0f);
+    bp.fxReverbOn = param ("fxReverbOn") > 0.5f; bp.fxReverbType = (int) param ("fxReverbType");
+    bp.fxReverbSize = param ("fxReverbSize"); bp.fxReverbDecay = param ("fxReverbDecay");
+    bp.fxReverbDamping = param ("fxReverbDamping"); bp.fxReverbMix = param ("fxReverbMix");
+    bp.fxComprOn = param ("fxComprOn") > 0.5f; bp.fxComprThreshold = param ("fxComprThreshold");
+    bp.fxComprRatio = param ("fxComprRatio"); bp.fxComprAttack = param ("fxComprAttack");
+    bp.fxComprMix = param ("fxComprMix");
+    bp.comprThreshLin = std::pow (10.0f, bp.fxComprThreshold / 20.0f);
+    bp.cfgSync = param ("cfgSync") > 0.5f; bp.cfgBendRange = (int) param ("cfgBendRange");
+    bp.cfgMonoLegato = param ("cfgMonoLegato") > 0.5f; bp.cfgLegatoMode = (int) param ("cfgLegatoMode");
+    bp.cfgPortamento = param ("cfgPortamento"); bp.cfgPolyphony = (int) param ("cfgPolyphony");
+}
+
 void LowForgeProcessor::noteOn (int note, float velocity)
 {
-    bool mono = param ("cfgMonoLegato") > 0.5f;
+    bool mono = bp.cfgMonoLegato;
     Voice* v = nullptr;
     if (mono)
     {
@@ -255,7 +368,7 @@ void LowForgeProcessor::noteOn (int note, float velocity)
     }
     if (v == nullptr)
     {
-        int maxVoices = (int) param ("cfgPolyphony");
+        int maxVoices = bp.cfgPolyphony;
         int count = 0;
         for (auto& c : voices) if (c.active) ++count;
         if (count < maxVoices)
@@ -266,7 +379,7 @@ void LowForgeProcessor::noteOn (int note, float velocity)
     bool legato = mono && v->active && v->held;
     v->active = true; v->held = true; v->note = note; v->velocity = velocity;
     v->targetFreq = MidiMessage::getMidiNoteInHertz (note);
-    if (! legato || param ("cfgLegatoMode") < 0.5f)
+    if (! legato || bp.cfgLegatoMode == 0)
     {
         if (! legato) v->freq = v->targetFreq;
         for (int part = 0; part < 2; ++part)
@@ -278,13 +391,13 @@ void LowForgeProcessor::noteOn (int note, float velocity)
         v->noiseEnv.noteOn (true);
         for (int o = 0; o < 4; ++o)
         {
-            bool retrig = param (oscId (o / 2, o % 2, "Retrig")) > 0.5f;
+            bool retrig = bp.oscRetrig[o];
             if (retrig || ! legato)
                 for (int u = 0; u < 8; ++u)
-                    v->phase[o][u] = param (oscId (o / 2, o % 2, "Phase"));
+                    v->phase[o][u] = bp.oscPhase[o];
         }
         for (int i = 0; i < 2; ++i)
-            if (param ("lfo" + String (i + 1) + "Free") < 0.5f) v->lfoPhase[i] = 0.0;
+            if (! bp.lfoFree[i]) v->lfoPhase[i] = 0.0;
     }
 }
 
@@ -303,6 +416,7 @@ void LowForgeProcessor::noteOff (int note)
 void LowForgeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
 {
     ScopedNoDenormals noDenormals;
+    snapshotParams();
     auto numSamples = buffer.getNumSamples();
     buffer.clear();
     if (auto* ph = getPlayHead())
@@ -317,13 +431,13 @@ void LowForgeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
         if (msg.isNoteOn())
         {
             heldNotes.push_back (msg.getNoteNumber());
-            if (param ("fxArpegOn") < 0.5f)
+            if (! bp.fxArpegOn)
                 noteOn (msg.getNoteNumber(), msg.getFloatVelocity());
         }
         else if (msg.isNoteOff())
         {
             heldNotes.erase (std::remove (heldNotes.begin(), heldNotes.end(), msg.getNoteNumber()), heldNotes.end());
-            if (param ("fxArpegOn") < 0.5f) noteOff (msg.getNoteNumber());
+            if (! bp.fxArpegOn) noteOff (msg.getNoteNumber());
         }
         else if (msg.isPitchWheel())
             pitchBend = (msg.getPitchWheelValue() - 8192) / 8192.0f;
@@ -349,10 +463,10 @@ void LowForgeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
     midi.clear();
 
     // Arpeggiator simples
-    if (param ("fxArpegOn") > 0.5f)
+    if (bp.fxArpegOn)
     {
-        double rate = param ("cfgSync") > 0.5f ? hostBpm / 60.0 * 2.0
-                                               : 1.0 + param ("fxArpegRate") * 15.0;
+        double rate = bp.cfgSync ? hostBpm / 60.0 * 2.0
+                                               : 1.0 + bp.fxArpegRate * 15.0;
         arpCounter += numSamples / sampleRate * rate;
         if (arpCounter >= 1.0)
         {
@@ -362,7 +476,7 @@ void LowForgeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
             {
                 auto sorted = heldNotes;
                 std::sort (sorted.begin(), sorted.end());
-                int mode = (int) param ("fxArpegMode");
+                int mode = bp.fxArpegMode;
                 int idx = 0;
                 if (mode == 0) idx = arpStep % (int) sorted.size();
                 else if (mode == 1) idx = (int) sorted.size() - 1 - (arpStep % (int) sorted.size());
@@ -381,11 +495,11 @@ void LowForgeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
     float* outR = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : outL;
 
     // Solo: se algum solo ligado, so ele(s) soa(m)
-    bool anySolo = param ("noiseSolo") > 0.5f;
-    for (int o = 0; o < 4; ++o) anySolo = anySolo || param (oscId (o / 2, o % 2, "Solo")) > 0.5f;
+    bool anySolo = bp.noiseSolo;
+    for (int o = 0; o < 4; ++o) anySolo = anySolo || bp.oscSolo[o];
 
-    float bendSemis = pitchBend * param ("cfgBendRange");
-    float porta = param ("cfgPortamento");
+    double bendFactor = std::exp2 ((pitchBend * bp.cfgBendRange) / 12.0); // miscPitch entra abaixo
+    float porta = bp.cfgPortamento;
     float portaCoef = porta <= 0.001f ? 1.0f : 1.0f - std::exp (-1.0f / (porta * (float) sampleRate));
 
     // Misc routes -> modulacoes globais
@@ -393,7 +507,7 @@ void LowForgeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
     for (int m = 0; m < 2; ++m)
         for (int s = 0; s < 3; ++s)
         {
-            int route = (int) param ("misc" + String (m + 1) + "Src" + String (s + 1));
+            int route = bp.miscRoute[m][s];
             switch (route)
             {
                 case 2: miscLfo1Gain += modWheel; break;
@@ -404,6 +518,7 @@ void LowForgeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
             }
         }
 
+    if (miscPitch != 0.0f) bendFactor *= std::exp2 (miscPitch / 12.0);
     float peakA = 0, peakB = 0;
     int voicesNow = 0;
 
@@ -414,34 +529,36 @@ void LowForgeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
         for (int i = 0; i < numSamples; ++i)
         {
             v.freq += (v.targetFreq - v.freq) * portaCoef;
-            double baseFreq = v.freq * std::pow (2.0, (bendSemis + miscPitch) / 12.0);
+            double baseFreq = v.freq * bendFactor;
 
             // Mod envs e LFOs
             float modEnvVal[2], lfoVal[2];
             for (int e = 0; e < 2; ++e)
             {
-                String n = String (e + 1);
-                modEnvVal[e] = v.modEnv[e].next (param ("modEnv" + n + "A"), param ("modEnv" + n + "D"),
-                                                 param ("modEnv" + n + "S"), param ("modEnv" + n + "R"), sampleRate)
-                               * param ("modEnv" + n + "Amount");
-                float rate = param ("lfo" + n + "Rate");
-                if (param ("cfgSync") > 0.5f) rate = (float) (hostBpm / 60.0) * rate / 4.0f;
-                v.lfoPhase[e] += rate / sampleRate;
-                double lp = v.lfoPhase[e] - std::floor (v.lfoPhase[e]);
-                int lw = (int) param ("lfo" + n + "Wave");
-                float lfoRaw = lw == 0 ? (float) std::sin (lp * MathConstants<double>::twoPi)
-                             : lw == 1 ? (float) (lp < 0.5 ? 4 * lp - 1 : 3 - 4 * lp)
-                             : lw == 2 ? (lp < 0.5 ? 1.0f : -1.0f)
-                                       : (float) (2 * lp - 1);
-                float gain = param ("lfo" + n + "Gain") + (e == 0 ? miscLfo1Gain : 0.0f);
-                lfoVal[e] = lfoRaw * juce::jlimit (0.0f, 1.0f, gain) + param ("lfo" + n + "Offset") * 0.0f;
+                modEnvVal[e] = v.modEnv[e].next (bp.modCoefA[e], bp.modCoefD[e], bp.modEnvS[e], bp.modCoefR[e])
+                               * bp.modEnvAmount[e];
+                float gain = bp.lfoGain[e] + (e == 0 ? miscLfo1Gain : 0.0f);
+                if (gain > 0.001f)
+                {
+                    float rate = bp.lfoRate[e];
+                    if (bp.cfgSync) rate = (float) (hostBpm / 60.0) * rate / 4.0f;
+                    v.lfoPhase[e] += rate / sampleRate;
+                    double lp = v.lfoPhase[e] - std::floor (v.lfoPhase[e]);
+                    int lw = bp.lfoWave[e];
+                    float lfoRaw = lw == 0 ? (float) std::sin (lp * MathConstants<double>::twoPi)
+                                 : lw == 1 ? (float) (lp < 0.5 ? 4 * lp - 1 : 3 - 4 * lp)
+                                 : lw == 2 ? (lp < 0.5 ? 1.0f : -1.0f)
+                                           : (float) (2 * lp - 1);
+                    lfoVal[e] = lfoRaw * juce::jlimit (0.0f, 1.0f, gain);
+                }
+                else lfoVal[e] = 0.0f;
             }
             // Misc por voz (velocity/amp env)
             float vMiscCutoff = miscCutoff, vMiscReso = miscReso, vMiscPan = miscPan;
             for (int m = 0; m < 2; ++m)
                 for (int s = 0; s < 3; ++s)
                 {
-                    int route = (int) param ("misc" + String (m + 1) + "Src" + String (s + 1));
+                    int route = bp.miscRoute[m][s];
                     if (route == 1) vMiscCutoff += v.velocity - 0.5f;
                     else if (route == 4) vMiscReso += v.velocity - 0.5f;
                     else if (route == 7) vMiscPan += v.velocity - 0.5f;
@@ -467,51 +584,48 @@ void LowForgeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
             };
             for (int e = 0; e < 2; ++e)
             {
-                String n = String (e + 1);
-                applyDest ((int) param ("modEnv" + n + "Dest1"), modEnvVal[e]);
-                applyDest ((int) param ("modEnv" + n + "Dest2"), modEnvVal[e]);
-                applyDest ((int) param ("lfo" + n + "Dest"), lfoVal[e]);
+                applyDest (bp.modEnvDest1[e], modEnvVal[e]);
+                applyDest (bp.modEnvDest2[e], modEnvVal[e]);
+                applyDest (bp.lfoDest[e], lfoVal[e]);
             }
-            baseFreq *= std::pow (2.0, destPitch / 12.0);
+            if (destPitch != 0.0f) baseFreq *= std::exp2 (destPitch / 12.0);
 
             // Osciladores
             float oscOut[4][2] = {};
             float rawOsc[4] = {};
-            int fmMode = (int) param ("funilFmMode");
-            int fmSrc = (int) param ("funilFmSource");
-            int fmTgt = (int) param ("funilFmTarget");
-            float fmAmt = param ("funilFmAmount");
-            bool funilMod = param ("funilOn") > 0.5f && fmAmt > 0.001f;
+            int fmMode = (int) bp.funilFmMode;
+            int fmSrc = (int) bp.funilFmSource;
+            int fmTgt = (int) bp.funilFmTarget;
+            float fmAmt = bp.funilFmAmount;
+            bool funilMod = bp.funilOn && fmAmt > 0.001f;
 
             for (int o = 0; o < 4; ++o)
             {
-                int part = o / 2, osc = o % 2;
-                float vol = param (oscId (part, osc, "Volume"));
-                bool solo = param (oscId (part, osc, "Solo")) > 0.5f;
-                if (anySolo && ! solo) vol = 0.0f;
-                int wave = (int) param (oscId (part, osc, "Wave"));
-                double semis = param (oscId (part, osc, "Pitch")) + param (oscId (part, osc, "Note"))
-                             + param (oscId (part, osc, "Fine")) / 100.0
-                             + param (oscId (part, osc, "Detune")) / 100.0;
-                double freq = baseFreq * std::pow (2.0, semis / 12.0);
+                int part = o / 2;
+                float vol = bp.oscVolume[o];
+                if (anySolo && ! bp.oscSolo[o]) vol = 0.0f;
+                if ((part == 0 ? bp.mixA : bp.mixB) <= 0.001f && ! (funilMod && o == fmSrc)) vol = 0.0f;
+                if (vol <= 0.001f && ! (funilMod && o == fmSrc)) continue; // osc mudo nao processa
+                int wave = bp.oscWave[o];
+                double freq = baseFreq * bp.oscRatio[o];
                 if (funilMod && o == fmTgt && fmMode == 0)
-                    freq *= std::pow (2.0, rawOsc[fmSrc] * fmAmt * 2.0);
-                int unison = (int) param (oscId (part, osc, "Voices"));
-                float stereo = param (oscId (part, osc, "Stereo"));
-                float pan = juce::jlimit (-1.0f, 1.0f, param (oscId (part, osc, "Pan")) + destPan);
+                    freq *= std::exp2 (rawOsc[fmSrc] * fmAmt * 2.0);
+                int unison = bp.oscVoices[o];
+                float stereo = bp.oscStereo[o];
+                float pan = juce::jlimit (-1.0f, 1.0f, bp.oscPan[o] + destPan);
                 float phaseMod = part == 0 ? destPhaseA : destPhaseB;
                 float sumL = 0, sumR = 0;
                 for (int u = 0; u < unison; ++u)
                 {
                     double spread = unison > 1 ? (u / (double) (unison - 1) - 0.5) : 0.0;
-                    double f = freq * std::pow (2.0, spread * stereo * 0.5 / 12.0 * 2.0);
+                    double f = freq * bp.unisonRatio[o][u];
                     double inc = f / sampleRate;
                     double prevPhase = v.phase[o][u];
                     v.phase[o][u] += inc;
                     if (funilMod && o == fmTgt && fmMode == 3 && u == 0)
                     {
                         // Sync: fonte cruzou o ciclo -> reseta alvo
-                        if (rawOsc[fmSrc] > 0.9f) v.phase[o][u] = param (oscId (part, osc, "Phase"));
+                        if (rawOsc[fmSrc] > 0.9f) v.phase[o][u] = bp.oscPhase[o];
                     }
                     float s = oscSample (wave, v.phase[o][u] + phaseMod * 0.5, inc);
                     if (u == 0) rawOsc[o] = s;
@@ -533,31 +647,29 @@ void LowForgeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
 
             // Noise
             float noiseL = 0, noiseR = 0;
-            int noiseOutSel = (int) param ("noiseOutput");
-            if (param ("noiseOn") > 0.5f && (! anySolo || param ("noiseSolo") > 0.5f))
+            int noiseOutSel = (int) bp.noiseOutput;
+            if (bp.noiseOn && (! anySolo || bp.noiseSolo))
             {
-                float nEnv = v.noiseEnv.next (param ("noiseA"), param ("noiseD"), param ("noiseS"), param ("noiseR"), sampleRate);
-                float n = v.noiseSample ((int) param ("noiseType")) * param ("noiseVolume") * nEnv;
-                int nft = (int) param ("noiseFilterType"); // 0 LP 1 HP 2 BP
+                float nEnv = v.noiseEnv.next (bp.noiseCoefA, bp.noiseCoefD, bp.noiseS, bp.noiseCoefR);
+                float n = v.noiseSample ((int) bp.noiseType) * bp.noiseVolume * nEnv;
+                int nft = (int) bp.noiseFilterType; // 0 LP 1 HP 2 BP
                 int svfIdx = nft == 0 ? 0 : nft == 1 ? 2 : 1;
-                float nl = v.noiseFilter[0].next (n, param ("noiseCutoff"), param ("noiseReso"), sampleRate)[(size_t) svfIdx];
-                float nr = v.noiseFilter[1].next (n, param ("noiseCutoff"), param ("noiseReso"), sampleRate)[(size_t) svfIdx];
-                float npan = param ("noisePan");
+                float nl = v.noiseFilter[0].next (n, bp.noiseCutoff, bp.noiseReso, sampleRate)[(size_t) svfIdx];
+                float nr = v.noiseFilter[1].next (n, bp.noiseCutoff, bp.noiseReso, sampleRate)[(size_t) svfIdx];
+                float npan = bp.noisePan;
                 noiseL = nl * std::sqrt (0.5f * (1.0f - npan));
                 noiseR = nr * std::sqrt (0.5f * (1.0f + npan));
             }
             else
-                v.noiseEnv.next (param ("noiseA"), param ("noiseD"), param ("noiseS"), param ("noiseR"), sampleRate);
+                v.noiseEnv.next (bp.noiseCoefA, bp.noiseCoefD, bp.noiseS, bp.noiseCoefR);
 
             // Parts + filtros
             float partOut[2][2] = {};
             for (int part = 0; part < 2; ++part)
             {
-                String pn = part == 0 ? "A" : "B";
-                float amp = v.ampEnv[part].next (param ("amp" + pn + "A"), param ("amp" + pn + "D"),
-                                                 param ("amp" + pn + "S"), param ("amp" + pn + "R"), sampleRate);
+                float amp = v.ampEnv[part].next (bp.ampCoefA[part], bp.ampCoefD[part], bp.ampS[part], bp.ampCoefR[part]);
                 float inL = 0, inR = 0, directL = 0, directR = 0;
-                int input = (int) param ("filter" + pn + "Input"); // 0 - 1 A 2 B 3 AB
+                int input = bp.filterInput[part]; // 0 - 1 A 2 B 3 AB
                 for (int osc = 0; osc < 2; ++osc)
                 {
                     bool throughFilter = input == 3 || (input == 1 && osc == 0) || (input == 2 && osc == 1);
@@ -565,20 +677,19 @@ void LowForgeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
                     else { directL += oscOut[part * 2 + osc][0]; directR += oscOut[part * 2 + osc][1]; }
                 }
                 if (noiseOutSel == part) { inL += noiseL; inR += noiseR; }
-                float driveAmt = param ("fcDrive");
+                float driveAmt = bp.fcDrive;
                 if (driveAmt > 0.001f)
                 {
                     float g = 1.0f + driveAmt * 8.0f;
-                    inL = std::tanh (inL * g) / std::tanh (g * 0.5f) * 0.7f;
-                    inR = std::tanh (inR * g) / std::tanh (g * 0.5f) * 0.7f;
+                    inL = std::tanh (inL * g) * bp.fcDriveNorm;
+                    inR = std::tanh (inR * g) * bp.fcDriveNorm;
                 }
-                float cutoff = param ("filter" + pn + "Cutoff")
-                             * std::pow (2.0f, param ("fcCutoff") * 3.0f + destCutoff * 3.0f
-                                               + param ("fcKeytrack") * (v.note - 60) / 12.0f);
-                float reso = juce::jlimit (0.0f, 0.98f, param ("filter" + pn + "Reso")
-                             + param ("fcReso") * 0.5f + destReso * 0.3f);
-                int ftype = (int) param ("filter" + pn + "Type");
-                bool slope24 = param ("filter" + pn + "Slope") > 0.5f;
+                float cutExp = bp.fcCutoff * 3.0f + destCutoff * 3.0f + bp.fcKeytrack * (v.note - 60) / 12.0f;
+                float cutoff = bp.filterCutoff[part] * (cutExp != 0.0f ? std::exp2 (cutExp) : 1.0f);
+                float reso = juce::jlimit (0.0f, 0.98f, bp.filterReso[part]
+                             + bp.fcReso * 0.5f + destReso * 0.3f);
+                int ftype = bp.filterType[part];
+                bool slope24 = bp.filterSlope24[part];
                 float fL = v.filter[part][0].next (inL, cutoff, reso, sampleRate)[(size_t) ftype];
                 float fR = v.filter[part][1].next (inR, cutoff, reso, sampleRate)[(size_t) ftype];
                 if (slope24 && input != 0)
@@ -590,8 +701,8 @@ void LowForgeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
                 partOut[part][0] = (directL + fL) * amp * v.velocity;
                 partOut[part][1] = (directR + fR) * amp * v.velocity;
             }
-            float mixL = partOut[0][0] * param ("mixA") + partOut[1][0] * param ("mixB");
-            float mixR = partOut[0][1] * param ("mixA") + partOut[1][1] * param ("mixB");
+            float mixL = partOut[0][0] * bp.mixA + partOut[1][0] * bp.mixB;
+            float mixR = partOut[0][1] * bp.mixA + partOut[1][1] * bp.mixB;
             if (noiseOutSel >= 2) { mixL += noiseL; mixR += noiseR; }
             peakA = juce::jmax (peakA, std::abs (partOut[0][0]));
             peakB = juce::jmax (peakB, std::abs (partOut[1][0]));
@@ -606,13 +717,20 @@ void LowForgeProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
         }
     }
     activeVoices = voicesNow;
+    if (voicesNow == 0 && ! bp.funilOn && ! bp.fxDistortOn && ! bp.fxPhaserOn && ! bp.fxChorusOn
+        && ! bp.fxEqOn && ! bp.fxDelayOn && ! bp.fxReverbOn && ! bp.fxComprOn)
+    {
+        meterA = meterA.load() * 0.92f;
+        meterB = meterB.load() * 0.92f;
+        return; // parado e pelado: custo zero
+    }
     meterA = juce::jmax (peakA, meterA.load() * 0.92f);
     meterB = juce::jmax (peakB, meterB.load() * 0.92f);
 
     processFx (buffer, numSamples);
 
-    float mainGain = param ("mixMain") * 1.2f;
-    float mpan = param ("mixPan");
+    float mainGain = bp.mixMain * 1.2f;
+    float mpan = bp.mixPan;
     float gl = mainGain * std::sqrt (0.5f * (1.0f - mpan)) * 1.4142f;
     float gr = mainGain * std::sqrt (0.5f * (1.0f + mpan)) * 1.4142f;
     for (int i = 0; i < numSamples; ++i)
@@ -630,7 +748,7 @@ static float shapeDistortion (float x, int type, float drive, int& hold, float& 
         case 0: return std::tanh (x * g);                                        // Overdrive
         case 1: return juce::jlimit (-1.0f, 1.0f, x * g);                       // Hard Clip
         case 2: { float y = x * g;                                              // Foldback
-                  while (y > 1.0f || y < -1.0f) y = y > 1.0f ? 2.0f - y : -2.0f - y;
+                  for (int k = 0; k < 8 && (y > 1.0f || y < -1.0f); ++k) y = y > 1.0f ? 2.0f - y : -2.0f - y;
                   return y; }
         case 3: { int period = 1 + (int) (drive * 40.0f);                       // Decimate
                   if (++hold >= period) { hold = 0; held = std::round (x * 8.0f) / 8.0f; }
@@ -654,8 +772,13 @@ void LowForgeProcessor::applyDistortion (float& l, float& r, float amount, float
     {
         auto split = [&] (float x, int ch)
         {
-            float aLo = 1.0f - std::exp (-2.0f * MathConstants<float>::pi * loHz / (float) sampleRate);
-            float aHi = 1.0f - std::exp (-2.0f * MathConstants<float>::pi * hiHz / (float) sampleRate);
+            if (loHz != distCacheLo || hiHz != distCacheHi)
+            {
+                distCacheLo = loHz; distCacheHi = hiHz;
+                distALo = 1.0f - std::exp (-2.0f * MathConstants<float>::pi * loHz / (float) sampleRate);
+                distAHi = 1.0f - std::exp (-2.0f * MathConstants<float>::pi * hiHz / (float) sampleRate);
+            }
+            float aLo = distALo, aHi = distAHi;
             distLpState[ch] += aLo * (x - distLpState[ch]);
             distHpState[ch] += aHi * (x - distHpState[ch]);
             float lows = distLpState[ch];
@@ -677,7 +800,7 @@ void LowForgeProcessor::processFx (AudioBuffer<float>& buffer, int numSamples)
     float* R = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : L;
 
     // FUNIL: cadeia repetivel antes da master
-    if (param ("funilOn") > 0.5f)
+    if (bp.funilOn)
     {
         int slot = 0;
         for (int elem : funilChain)
@@ -724,20 +847,27 @@ void LowForgeProcessor::processFx (AudioBuffer<float>& buffer, int numSamples)
         }
     }
 
+    if (bp.fxEqOn)
+        for (int b = 0; b < bp.fxEqBands; ++b)
+        {
+            eqBands[b][0].peaking (sampleRate, bp.fxEqFreq[b], bp.fxEqGain[b], bp.fxEqQ[b]);
+            eqBands[b][1].peaking (sampleRate, bp.fxEqFreq[b], bp.fxEqGain[b], bp.fxEqQ[b]);
+        }
+
     for (int i = 0; i < numSamples; ++i)
     {
         float l = L[i], r = R[i];
 
-        if (param ("fxDistortOn") > 0.5f)
-            applyDistortion (l, r, param ("fxDistortAmount"), param ("fxDistortDrive"),
-                             param ("fxDistortMix"), (int) param ("fxDistortType"),
-                             (int) param ("fxDistortMode"), param ("fxDistortLo"), param ("fxDistortHi"));
+        if (bp.fxDistortOn)
+            applyDistortion (l, r, bp.fxDistortAmount, bp.fxDistortDrive,
+                             bp.fxDistortMix, bp.fxDistortType,
+                             bp.fxDistortMode, bp.fxDistortLo, bp.fxDistortHi);
 
-        if (param ("fxPhaserOn") > 0.5f)
+        if (bp.fxPhaserOn)
         {
-            phaserPhase += (0.05 + param ("fxPhaserRate") * 2.0) / sampleRate;
+            phaserPhase += (0.05 + bp.fxPhaserRate * 2.0) / sampleRate;
             float sweep = 0.5f + 0.45f * std::sin ((float) (phaserPhase * MathConstants<double>::twoPi))
-                          * param ("fxPhaserDepth");
+                          * bp.fxPhaserDepth;
             auto ph = [&] (float x, int ch)
             {
                 float y = x;
@@ -749,44 +879,41 @@ void LowForgeProcessor::processFx (AudioBuffer<float>& buffer, int numSamples)
                 }
                 return y;
             };
-            float mix = param ("fxPhaserMix");
+            float mix = bp.fxPhaserMix;
             l = l * (1 - mix) + ph (l, 0) * mix;
             r = r * (1 - mix) + ph (r, 1) * mix;
         }
 
-        if (param ("fxChorusOn") > 0.5f)
+        if (bp.fxChorusOn)
         {
-            chorusPhase += (0.1 + param ("fxChorusRate") * 3.0) / sampleRate;
+            chorusPhase += (0.1 + bp.fxChorusRate * 3.0) / sampleRate;
             chorusBuf[0][chorusPos] = l; chorusBuf[1][chorusPos] = r;
             float mod = 0.5f + 0.5f * std::sin ((float) (chorusPhase * MathConstants<double>::twoPi));
-            int delaySamp = (int) ((0.008 + mod * 0.012 * param ("fxChorusDepth")) * sampleRate);
+            int delaySamp = (int) ((0.008 + mod * 0.012 * bp.fxChorusDepth) * sampleRate);
             int read = (chorusPos - delaySamp + 8192) % 8192;
-            float mix = param ("fxChorusMix");
+            float mix = bp.fxChorusMix;
             l = l * (1 - mix * 0.5f) + chorusBuf[0][read] * mix * 0.5f;
             r = r * (1 - mix * 0.5f) + chorusBuf[1][read] * mix * 0.5f;
             chorusPos = (chorusPos + 1) % 8192;
         }
 
-        if (param ("fxEqOn") > 0.5f)
+        if (bp.fxEqOn)
         {
-            int bands = (int) param ("fxEqBands");
-            for (int b = 0; b < bands; ++b)
+            for (int b = 0; b < bp.fxEqBands; ++b)
             {
-                String bn = String (b + 1);
-                eqBands[b][0].peaking (sampleRate, param ("fxEqFreq" + bn), param ("fxEqGain" + bn), param ("fxEqQ" + bn));
-                eqBands[b][1].peaking (sampleRate, param ("fxEqFreq" + bn), param ("fxEqGain" + bn), param ("fxEqQ" + bn));
                 l = eqBands[b][0].next (l);
                 r = eqBands[b][1].next (r);
             }
         }
 
         // Delay (com pitch nas repeticoes via leitura com taxa variavel)
+        if (bp.fxDelayOn || bp.funilOn)
         {
             int len = (int) delayBuf[0].size();
-            float time = param ("fxDelayTime");
-            if (param ("cfgSync") > 0.5f) time = (float) (60.0 / hostBpm * 0.75);
+            float time = bp.fxDelayTime;
+            if (bp.cfgSync) time = (float) (60.0 / hostBpm * 0.75);
             int delaySamp = juce::jlimit (1, len - 2, (int) (time * sampleRate));
-            float pitchRatio = std::pow (2.0f, param ("fxDelayPitch") / 12.0f);
+            float pitchRatio = bp.delayPitchRatio;
             delayPitchPhase += pitchRatio;
             if (delayPitchPhase >= 1.0f) delayPitchPhase -= 1.0f;
             int read = (delayPos - delaySamp + len) % len;
@@ -794,13 +921,13 @@ void LowForgeProcessor::processFx (AudioBuffer<float>& buffer, int numSamples)
             float frac = delayPitchPhase;
             float dl = delayBuf[0][(size_t) read] * (1 - frac) + delayBuf[0][(size_t) read2] * frac;
             float dr = delayBuf[1][(size_t) read] * (1 - frac) + delayBuf[1][(size_t) read2] * frac;
-            if (param ("fxDelayOn") > 0.5f)
+            if (bp.fxDelayOn)
             {
-                float fb = param ("fxDelayFeedback");
-                bool pp = param ("fxDelayPingPong") > 0.5f;
+                float fb = bp.fxDelayFeedback;
+                bool pp = bp.fxDelayPingPong;
                 delayBuf[0][(size_t) delayPos] = l + (pp ? dr : dl) * fb;
                 delayBuf[1][(size_t) delayPos] = r + (pp ? dl : dr) * fb;
-                float mix = param ("fxDelayMix");
+                float mix = bp.fxDelayMix;
                 l += dl * mix; r += dr * mix;
             }
             else
@@ -811,11 +938,11 @@ void LowForgeProcessor::processFx (AudioBuffer<float>& buffer, int numSamples)
             delayPos = (delayPos + 1) % len;
         }
 
-        if (param ("fxReverbOn") > 0.5f && (int) param ("fxReverbType") > 0)
+        if (bp.fxReverbOn && bp.fxReverbType > 0)
         {
-            int type = (int) param ("fxReverbType"); // 1 Hall 2 Room 3 Plate 4 Spring 5 Cathedral 6 Shimmer
-            float size = param ("fxReverbSize"), decay = param ("fxReverbDecay");
-            float damp = param ("fxReverbDamping") * 0.7f;
+            int type = bp.fxReverbType; // 1 Hall 2 Room 3 Plate 4 Spring 5 Cathedral 6 Shimmer
+            float size = bp.fxReverbSize, decay = bp.fxReverbDecay;
+            float damp = bp.fxReverbDamping * 0.7f;
             float fb = 0.55f + decay * 0.4f;
             if (type == 2) fb *= 0.8f;
             if (type == 5) fb = juce::jmin (0.97f, fb * 1.08f);
@@ -834,23 +961,23 @@ void LowForgeProcessor::processFx (AudioBuffer<float>& buffer, int numSamples)
                 wetR = allpasses[1][a].next (wetR, 0.5f);
             }
             if (type == 6) { wetL += wetR * 0.3f; wetR += wetL * 0.3f; } // shimmer aproximado
-            float mix = param ("fxReverbMix");
+            float mix = bp.fxReverbMix;
             l += wetL * mix * 1.6f;
             r += wetR * mix * 1.6f;
         }
 
-        if (param ("fxComprOn") > 0.5f)
+        if (bp.fxComprOn)
         {
             float level = juce::jmax (std::abs (l), std::abs (r));
-            float atk = 0.001f + param ("fxComprAttack") * 0.05f;
+            float atk = 0.001f + bp.fxComprAttack * 0.05f;
             float coef = level > compEnv ? atk : 0.001f;
             compEnv += (level - compEnv) * coef * 50.0f;
-            float thresh = std::pow (10.0f, param ("fxComprThreshold") / 20.0f);
-            float ratio = param ("fxComprRatio");
+            float thresh = bp.comprThreshLin;
+            float ratio = bp.fxComprRatio;
             float gain = 1.0f;
             if (compEnv > thresh && compEnv > 0.0001f)
                 gain = std::pow (thresh / compEnv, 1.0f - 1.0f / ratio);
-            float mix = param ("fxComprMix");
+            float mix = bp.fxComprMix;
             l = l * (1 - mix) + l * gain * mix;
             r = r * (1 - mix) + r * gain * mix;
         }
